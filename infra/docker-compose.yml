@@ -1,0 +1,68 @@
+# Lakehouse local: MinIO (almacenamiento S3) + Spark con Delta Lake.
+# Independiente del compose de clase (Clickhouse\OLAP); no lo modifica ni comparte contenedores ni puertos.
+# Se corre DESDE ESTA CARPETA (infra/):
+#
+#   Levantar:        docker compose up -d --build
+#   Correr pipeline: docker compose exec spark python -m orquestacion.run_pipeline
+#   Consola MinIO:   http://localhost:9011   (usuario/clave en environment, abajo)
+#   Jupyter:         http://localhost:8890   (sin token)
+#   Apagar:          docker compose down      (los datos del lake se conservan en el volumen minio_data)
+name: lakehouse-spotify
+
+services:
+  minio:
+    # Misma versión de MinIO que en clase (RELEASE.2025-04-22). MinIO ya no publica imágenes en quay.io ni Docker Hub
+    # (el tag de clase da 401 al bajarlo), así que se usa el espejo de la comunidad, que conserva la consola web completa.
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: lh_minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "9010:9000"   # API compatible con S3
+      - "9011:9001"   # consola web
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
+    volumes:
+      - minio_data:/data
+    networks:
+      - lakehouse
+
+  spark:
+    build: .
+    image: lakehouse-spark:3.5.0-delta3.1.0
+    container_name: lh_spark
+    depends_on:
+      - minio
+    ports:
+      - "8890:8888"   # Jupyter
+      - "4041:4040"   # UI de Spark mientras corre un job
+    working_dir: /home/jovyan/lakehouse
+    environment:
+      PYTHONPATH: /home/jovyan/lakehouse
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin123}
+      LAKEHOUSE_BUCKET: lakehouse
+      SOURCE_DIR: /data/raw/spotify
+      USER_ID: ${USER_ID:-mario}
+      IP_SALT: ${IP_SALT:-cambia-esta-sal}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-3g}
+    volumes:
+      # Todo el repositorio dentro del contenedor: el código de cada rol se edita en el host y se ejecuta aquí
+      - ..:/home/jovyan/lakehouse
+      # Historial extendido de Spotify (JSON crudo). NO se sube a GitHub: contiene IPs y hábitos personales.
+      # Pon SPOTIFY_DIR en infra/.env con la ruta a tu carpeta de Streaming_History_*.json
+      - type: bind
+        source: ${SPOTIFY_DIR:-../../my_spotify_data/Spotify Extended Streaming History}
+        target: /data/raw/spotify
+        read_only: true
+    command: start-notebook.sh --NotebookApp.token=''
+    networks:
+      - lakehouse
+
+volumes:
+  minio_data:
+
+networks:
+  lakehouse:
+    driver: bridge

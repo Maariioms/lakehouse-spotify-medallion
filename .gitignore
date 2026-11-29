@@ -1,0 +1,17 @@
+# Secretos y configuración local
+.env
+
+# Datos personales: NUNCA al repositorio (el historial de Spotify trae IPs y hábitos de escucha)
+my_spotify_data/
+Streaming_History_*.json
+*.json.bak
+data/
+
+# Generados
+logs/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log

@@ -1,0 +1,4 @@
+# Saltos de línea de Linux en todo el repo (los contenedores corren en Linux; evita problemas con CRLF de Windows)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
