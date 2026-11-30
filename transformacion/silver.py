@@ -31,10 +31,11 @@ def platform_family(col):
     return (
         F.when(p.contains("xbox"), "Xbox")
         .when(p.contains("windows_tv") | p.contains("partner"), "TV / Partner")
+        .when(p.contains("web_player") | p.contains("webplayer"), "Web")
         .when(p.contains("android"), "Android")
         .when(p.contains("ios") | p.contains("iphone") | p.contains("ipad"), "iOS")
         .when(p.contains("windows"), "Windows")
-        .when(p.contains("web_player"), "Web")
+        .when(p.contains("cast"), "Cast")
         .when(p.contains("osx") | p.contains("os x") | p.contains("mac"), "macOS")
         .when(p.contains("linux"), "Linux")
         .otherwise("Otro")
