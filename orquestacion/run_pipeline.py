@@ -7,7 +7,10 @@ Uso (dentro del contenedor):
 
 Cada etapa es una función independiente (bronze.ingest_bronze, silver.build_silver, gold.build_gold,
 quality.run_quality_checks, maintenance.run_maintenance), así que Airflow, Dagster o Prefect pueden llamarlas como tareas.
-Código de salida: 0 = todo bien; 1 = falló alguna etapa (el orquestador lo usa para reintentar o avisar).
+Códigos de salida (Airflow los usa para decidir si reintenta):
+    0 = todo bien
+    1 = falla de infraestructura o de código (MinIO/Spark caídos, bug...): vale la pena reintentar
+    2 = falla por DATOS (pruebas de calidad falladas, carpeta de origen sin JSON): reintentar no lo arregla
 """
 import argparse
 import sys
@@ -17,25 +20,34 @@ from common.spark_session import get_spark
 from common.utils import StageRun, ensure_bucket, get_logger, new_id
 from gobernanza import catalog, quality
 from ingesta import bronze
+from orquestacion.stages import ETAPAS
 from transformacion import gold, maintenance, silver
 
 log = get_logger("pipeline")
-ETAPAS = ["bronze", "silver", "gold", "quality", "catalog", "maintenance"]
+EXIT_OK, EXIT_FALLA, EXIT_DATOS = 0, 1, 2
 
-def main(argv=None) -> int:
+
+def es_error_de_datos(etapa: str, e: Exception) -> bool:
+    """Errores que dependen de los datos y no de la infraestructura: reintentar no los arregla."""
+    return (etapa == "quality" and isinstance(e, AssertionError)) or (etapa == "bronze" and isinstance(e, FileNotFoundError))
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Pipeline Lakehouse de Spotify (Medallion sobre Delta Lake + MinIO)")
     ap.add_argument("--stage", default="all", choices=["all"] + ETAPAS)
     ap.add_argument("--source-dir", default=config.SOURCE_DIR, help="carpeta con los Streaming_History_*.json")
     ap.add_argument("--user-id", default=config.USER_ID, help="identificador del dueño del historial")
     ap.add_argument("--no-strict", action="store_true", help="las pruebas de calidad falladas no detienen el pipeline")
+    ap.add_argument("--run-id", default=None, help="id de corrida compartido entre etapas (Airflow pasa el suyo)")
     args = ap.parse_args(argv)
 
     etapas = ETAPAS if args.stage == "all" else [args.stage]
-    run_id = new_id()
+    run_id = args.run_id or new_id()
     log.info("run_id=%s | etapas=%s | usuario=%s | origen=%s", run_id, etapas, args.user_id, args.source_dir)
 
     ensure_bucket()
     spark = get_spark()
+    etapa = etapas[0]
     try:
         for etapa in etapas:
             with StageRun(spark, run_id, etapa) as run:
@@ -52,12 +64,15 @@ def main(argv=None) -> int:
                 elif etapa == "maintenance":
                     run.rows_out = maintenance.run_maintenance(spark)
     except Exception as e:  # noqa: BLE001 - StageRun ya dejó la etapa como FAILED en la bitácora
-        log.error("el pipeline se detuvo: %s", e)
-        return 1
+        if es_error_de_datos(etapa, e):
+            log.error("el pipeline se detuvo por los DATOS en la etapa %s: %s", etapa, e)
+            return EXIT_DATOS
+        log.error("el pipeline se detuvo en la etapa %s: %s", etapa, e)
+        return EXIT_FALLA
     finally:
         spark.stop()
     log.info("pipeline terminado correctamente (run %s)", run_id)
-    return 0
+    return EXIT_OK
 
 
 if __name__ == "__main__":

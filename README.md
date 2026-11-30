@@ -61,7 +61,16 @@ docker compose up -d --build
 docker compose exec spark python -m orquestacion.run_pipeline
 
 # 4. Revisa el lake en la consola de MinIO: http://localhost:9011  (minioadmin / minioadmin123)
+
+# 5. Orquestación automática: Airflow en http://localhost:8095 (AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD de tu .env).
+#    El DAG lakehouse_spotify_medallion corre solo todos los días a las 03:00 (hora CDMX); ver orquestacion/README.md
 ```
+
+| Puerto | Servicio |
+|---|---|
+| 9010 / 9011 | MinIO API S3 / consola web |
+| 8890 / 4041 | Jupyter / UI de Spark |
+| 8095 | Airflow (interfaz web y API) · su Postgres de metadatos no se expone |
 
 Otras formas de correrlo (siempre desde `infra/`):
 
@@ -120,7 +129,8 @@ Time travel: `spark.read.format("delta").option("versionAsOf", 0).load("s3a://la
 ├── gobernanza/        quality.py (pruebas de calidad), catálogo y linaje       (Paloma)
 ├── bi/                tablero                                                  (Queso)
 ├── ml/                modelo                                                   (Pablo)
-├── orquestacion/      run_pipeline.py (CLI), Airflow/Dagster, CI/CD            (Ceci)
+├── orquestacion/      run_pipeline.py (CLI), DAG de Airflow, monitoreo          (Ceci)
+├── .github/workflows/ ci.yml: CI en GitHub Actions                              (Ceci)
 └── notebooks/         exploración en Jupyter
 ```
 

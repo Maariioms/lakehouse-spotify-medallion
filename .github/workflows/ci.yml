@@ -1,0 +1,100 @@
+# CI del Lakehouse de Spotify: en cada push y pull request revisa sintaxis, valida el DAG y el monitoreo,
+# valida el docker-compose y construye las imágenes (sin publicarlas: no hay credenciales de registro).
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AIRFLOW_VERSION: "3.3.1"
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  python:
+    name: Sintaxis, DAG y monitoreo
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: orquestacion/requirements-*.txt
+
+      - name: Revisar sintaxis de todo el código (compileall)
+        run: python -m compileall -q common ingesta transformacion gobernanza orquestacion
+
+      - name: Instalar Airflow (con constraints oficiales) y dependencias de pruebas
+        run: |
+          python -m pip install --upgrade pip
+          pip install "apache-airflow==${AIRFLOW_VERSION}" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+          pip install "apache-airflow==${AIRFLOW_VERSION}" -r orquestacion/requirements-ci.txt
+
+      - name: Validar el DAG con Airflow (sin errores de importación)
+        env:
+          AIRFLOW_HOME: ${{ runner.temp }}/airflow
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/orquestacion/dags
+          AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          airflow db migrate
+          airflow dags reserialize                     # parsea la carpeta de DAGs y los guarda en la base
+          airflow dags list-import-errors -o plain | tee import_errors.txt
+          if grep -q "lakehouse_spotify_dag.py" import_errors.txt; then exit 1; fi
+          airflow dags list -o plain | grep lakehouse_spotify_medallion
+
+      - name: Pruebas del DAG y del reporte de salud (pytest)
+        env:
+          AIRFLOW_HOME: ${{ runner.temp }}/airflow
+          PYTHONPATH: ${{ github.workspace }}
+        run: pytest orquestacion/tests -v
+
+  docker:
+    name: Compose e imágenes Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validar infra/docker-compose.yml
+        working-directory: infra
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          docker compose config --services
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Construir la imagen del orquestador (Airflow)
+        uses: docker/build-push-action@v6
+        with:
+          context: orquestacion
+          push: false
+          load: true
+          tags: lakehouse-airflow:ci
+          cache-from: type=gha,scope=airflow
+          cache-to: type=gha,mode=max,scope=airflow
+
+      - name: Probar la imagen del orquestador (importa el DAG dentro del contenedor)
+        run: |
+          docker run --rm -v "$PWD:/opt/airflow/lakehouse:ro" -e PYTHONPATH=/opt/airflow/lakehouse \
+            -e AIRFLOW__CORE__LOAD_EXAMPLES=false --entrypoint python lakehouse-airflow:ci \
+            -c "import runpy, docker, deltalake; runpy.run_path('/opt/airflow/lakehouse/orquestacion/dags/lakehouse_spotify_dag.py'); print('DAG OK')"
+
+      - name: Construir la imagen de Spark + Delta
+        uses: docker/build-push-action@v6
+        with:
+          context: infra
+          push: false
+          tags: lakehouse-spark:ci
+          cache-from: type=gha,scope=spark
+          cache-to: type=gha,mode=max,scope=spark

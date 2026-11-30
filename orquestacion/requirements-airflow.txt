@@ -1,0 +1,4 @@
+# Dependencias extra de la imagen del orquestador (además de Airflow, que ya viene en la imagen base)
+docker>=7.1,<8        # ejecutar las etapas dentro del contenedor de Spark (docker exec por el socket)
+deltalake>=1.1,<2     # leer ops/pipeline_runs y las tablas Delta sin Spark (reporte de salud)
+boto3>=1.34           # tamaño de las capas en el bucket de MinIO

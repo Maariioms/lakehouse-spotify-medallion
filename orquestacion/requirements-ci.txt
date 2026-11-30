@@ -1,0 +1,6 @@
+# Dependencias para las pruebas de CI (se instalan junto con apache-airflow y su archivo de constraints)
+-r requirements-airflow.txt
+pytest>=8
+pyyaml>=6
+pandas
+pyarrow
