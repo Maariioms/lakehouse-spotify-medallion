@@ -1,0 +1,13 @@
+# Dependencias para el módulo ml/ del lakehouse de Spotify
+# Instalar con: pip install -r ml/requirements-ml.txt
+
+# Lectura de tablas Delta sin Spark
+deltalake>=0.17
+
+# ML
+scikit-learn>=1.4
+joblib>=1.3
+
+# Datos
+pandas>=2.0
+numpy>=1.26
