@@ -6,8 +6,59 @@
 #   Correr pipeline: docker compose exec spark python -m orquestacion.run_pipeline
 #   Consola MinIO:   http://localhost:9011   (usuario/clave en environment, abajo)
 #   Jupyter:         http://localhost:8890   (sin token)
+#   Airflow:         http://localhost:8095   (orquestador; usuario/clave AIRFLOW_ADMIN_USER / AIRFLOW_ADMIN_PASSWORD)
 #   Apagar:          docker compose down      (los datos del lake se conservan en el volumen minio_data)
 name: lakehouse-spotify
+
+# --- Orquestación (Ceci): configuración común de los servicios de Airflow 3 --------------------------------------------
+# LocalExecutor + Postgres para metadatos. Cada etapa del DAG corre DENTRO de lh_spark por el socket de Docker,
+# así Airflow no instala Spark. Ver orquestacion/README.md.
+x-airflow-common: &airflow-common
+  build: ../orquestacion
+  image: lakehouse-airflow:3.3.1
+  user: "${AIRFLOW_UID:-50000}:0"
+  group_add:
+    - "${DOCKER_GID:-0}"   # grupo dueño de /var/run/docker.sock (en Linux: stat -c %g /var/run/docker.sock)
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: ${AIRFLOW_DAGS_PAUSED:-false}
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Mexico_City
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-cambia-este-secreto-jwt}
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    PYTHONPATH: /opt/airflow/lakehouse
+    # Lakehouse (mismas variables que common/config.py)
+    MINIO_ENDPOINT: http://minio:9000
+    MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+    MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin123}
+    LAKEHOUSE_BUCKET: lakehouse
+    # DAG
+    SPARK_CONTAINER: lh_spark
+    PIPELINE_SCHEDULE: "${PIPELINE_SCHEDULE:-0 3 * * *}"
+    PIPELINE_SOURCE_DIR: /data/raw/spotify   # ruta dentro de lh_spark
+    PIPELINE_USER_ID: ${USER_ID:-mario}
+    PIPELINE_RETRIES: ${PIPELINE_RETRIES:-3}
+    # Monitoreo y alertas
+    ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    MINIO_DATA_PATH: /minio_data
+    MIN_FREE_GB: ${MIN_FREE_GB:-2}
+    MAX_STALENESS_HOURS: ${MAX_STALENESS_HOURS:-30}
+    HEALTH_REPORT_PATH: /opt/airflow/logs/health/latest.json
+  volumes:
+    - ../orquestacion/dags:/opt/airflow/dags:ro
+    - ..:/opt/airflow/lakehouse:ro              # código del repo (orquestacion.*, common.config)
+    - airflow_logs:/opt/airflow/logs
+    - minio_data:/minio_data:ro                 # solo para medir el espacio libre del volumen de MinIO
+    - /var/run/docker.sock:/var/run/docker.sock # para ejecutar las etapas en lh_spark
+  networks:
+    - lakehouse
+  depends_on: &airflow-common-depends-on
+    airflow-postgres:
+      condition: service_healthy
 
 services:
   minio:
@@ -60,8 +111,92 @@ services:
     networks:
       - lakehouse
 
+  # --- Orquestación (Ceci) ---------------------------------------------------------------------------------------------
+  airflow-postgres:
+    image: postgres:16
+    container_name: lh_airflow_postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - lakehouse
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: lh_airflow_init
+    command: version
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-admin}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}
+
+  airflow-apiserver:
+    <<: *airflow-common
+    container_name: lh_airflow_apiserver
+    command: api-server
+    ports:
+      - "8095:8080"   # interfaz web y API de Airflow
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: lh_airflow_scheduler
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+      spark:
+        condition: service_started
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: lh_airflow_dag_processor
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
 volumes:
   minio_data:
+  airflow_pg:
+  airflow_logs:
 
 networks:
   lakehouse:
