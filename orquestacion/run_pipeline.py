@@ -15,13 +15,12 @@ import sys
 from common import config
 from common.spark_session import get_spark
 from common.utils import StageRun, ensure_bucket, get_logger, new_id
-from gobernanza import quality
+from gobernanza import catalog, quality
 from ingesta import bronze
 from transformacion import gold, maintenance, silver
 
 log = get_logger("pipeline")
-ETAPAS = ["bronze", "silver", "gold", "quality", "maintenance"]
-
+ETAPAS = ["bronze", "silver", "gold", "quality", "catalog", "maintenance"]
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pipeline Lakehouse de Spotify (Medallion sobre Delta Lake + MinIO)")
@@ -48,6 +47,8 @@ def main(argv=None) -> int:
                     run.rows_out = sum(gold.build_gold(spark).values())
                 elif etapa == "quality":
                     run.rows_out = len(quality.run_quality_checks(spark, run_id, strict=not args.no_strict))
+                elif etapa == "catalog":
+                    run.rows_out = catalog.publish_catalog(spark, run_id)
                 elif etapa == "maintenance":
                     run.rows_out = maintenance.run_maintenance(spark)
     except Exception as e:  # noqa: BLE001 - StageRun ya dejó la etapa como FAILED en la bitácora
