@@ -1,0 +1,46 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "UbicacionDelBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::lakehouse"
+      ]
+    },
+    {
+      "Sid": "ListarSoloSusCapas",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::lakehouse"
+      ],
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "silver/*",
+            "gold/*",
+            "ops/*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "LeerSoloSusCapas",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::lakehouse/silver/*",
+        "arn:aws:s3:::lakehouse/gold/*",
+        "arn:aws:s3:::lakehouse/ops/*"
+      ]
+    }
+  ]
+}

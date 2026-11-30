@@ -1,0 +1,148 @@
+capa,tabla,columna,tipo,pii,descripcion,origen_linaje
+bronze,bronze.spotify_streaming,ts,string,MEDIO,"Fecha y hora en que TERMINÓ la reproducción, ISO 8601 en UTC",JSON Streaming_History_*.ts
+bronze,bronze.spotify_streaming,platform,string,MEDIO,Dispositivo / sistema operativo tal cual lo reporta Spotify (texto sucio),JSON Streaming_History_*.platform
+bronze,bronze.spotify_streaming,ms_played,bigint,BAJO,Milisegundos que se reprodujo el contenido,JSON Streaming_History_*.ms_played
+bronze,bronze.spotify_streaming,conn_country,string,MEDIO,País de la conexión (ISO 3166-1 alfa-2; ZZ = desconocido),JSON Streaming_History_*.conn_country
+bronze,bronze.spotify_streaming,ip_addr,string,ALTO,Dirección IP de la conexión. IDENTIFICADOR DIRECTO: nunca sale de Bronce,JSON Streaming_History_*.ip_addr
+bronze,bronze.spotify_streaming,master_metadata_track_name,string,BAJO,Nombre de la canción,JSON Streaming_History_*.master_metadata_track_name
+bronze,bronze.spotify_streaming,master_metadata_album_artist_name,string,BAJO,Artista del álbum,JSON Streaming_History_*.master_metadata_album_artist_name
+bronze,bronze.spotify_streaming,master_metadata_album_album_name,string,BAJO,Nombre del álbum,JSON Streaming_History_*.master_metadata_album_album_name
+bronze,bronze.spotify_streaming,spotify_track_uri,string,NINGUNO,URI de la canción (spotify:track:...),JSON Streaming_History_*.spotify_track_uri
+bronze,bronze.spotify_streaming,episode_name,string,BAJO,Nombre del episodio de podcast,JSON Streaming_History_*.episode_name
+bronze,bronze.spotify_streaming,episode_show_name,string,BAJO,Nombre del podcast,JSON Streaming_History_*.episode_show_name
+bronze,bronze.spotify_streaming,spotify_episode_uri,string,NINGUNO,URI del episodio,JSON Streaming_History_*.spotify_episode_uri
+bronze,bronze.spotify_streaming,audiobook_title,string,BAJO,Título del audiolibro,JSON Streaming_History_*.audiobook_title
+bronze,bronze.spotify_streaming,audiobook_uri,string,NINGUNO,URI del audiolibro,JSON Streaming_History_*.audiobook_uri
+bronze,bronze.spotify_streaming,audiobook_chapter_uri,string,NINGUNO,URI del capítulo de audiolibro,JSON Streaming_History_*.audiobook_chapter_uri
+bronze,bronze.spotify_streaming,audiobook_chapter_title,string,BAJO,Título del capítulo de audiolibro,JSON Streaming_History_*.audiobook_chapter_title
+bronze,bronze.spotify_streaming,reason_start,string,BAJO,"Por qué empezó (trackdone, clickrow, fwdbtn, playbtn, ...)",JSON Streaming_History_*.reason_start
+bronze,bronze.spotify_streaming,reason_end,string,BAJO,"Por qué terminó (trackdone, endplay, fwdbtn, logout, ...)",JSON Streaming_History_*.reason_end
+bronze,bronze.spotify_streaming,shuffle,boolean,BAJO,Modo aleatorio activado,JSON Streaming_History_*.shuffle
+bronze,bronze.spotify_streaming,skipped,boolean,BAJO,El usuario saltó a la siguiente canción,JSON Streaming_History_*.skipped
+bronze,bronze.spotify_streaming,offline,boolean,BAJO,Se reprodujo sin conexión,JSON Streaming_History_*.offline
+bronze,bronze.spotify_streaming,offline_timestamp,double,MEDIO,Momento (epoch) de la reproducción offline,JSON Streaming_History_*.offline_timestamp
+bronze,bronze.spotify_streaming,incognito_mode,boolean,MEDIO,Sesión privada. Dato sensible: el usuario pidió no dejar rastro,JSON Streaming_History_*.incognito_mode
+bronze,bronze.spotify_streaming,_source_file,string,NINGUNO,Auditoría: archivo JSON del que salió la fila,- (ingesta/bronze.py)
+bronze,bronze.spotify_streaming,_source_type,string,NINGUNO,"Auditoría: audio o video, según el nombre del archivo",- (ingesta/bronze.py)
+bronze,bronze.spotify_streaming,_user_id,string,MEDIO,Auditoría: dueño del historial (seudónimo elegido por el equipo),- (parámetro --user-id)
+bronze,bronze.spotify_streaming,_batch_id,string,NINGUNO,Auditoría: lote de ingesta,- (ingesta/bronze.py)
+bronze,bronze.spotify_streaming,_ingested_at,timestamp,NINGUNO,Auditoría: cuándo se ingirió (UTC),- (ingesta/bronze.py)
+silver,silver.spotify_plays,play_id,string,MEDIO,Llave única de la reproducción: SHA-256 de usuario|ts|contenido|plataforma|ms,"sha2(bronze.spotify_streaming._user_id, ts, content_id, platform, ms_played)"
+silver,silver.spotify_plays,user_id,string,MEDIO,Dueño del historial (seudónimo),bronze.spotify_streaming._user_id
+silver,silver.spotify_plays,played_at_utc,timestamp,MEDIO,Fin de la reproducción en UTC,to_timestamp(bronze.spotify_streaming.ts)
+silver,silver.spotify_plays,played_at_local,timestamp,MEDIO,Fin de la reproducción en hora local (America/Mexico_City),from_utc_timestamp(bronze.spotify_streaming.ts)
+silver,silver.spotify_plays,play_date,date,BAJO,Fecha local,to_date(local(bronze.spotify_streaming.ts))
+silver,silver.spotify_plays,year,int,NINGUNO,Año local (columna de partición),year(local(bronze.spotify_streaming.ts))
+silver,silver.spotify_plays,month,int,NINGUNO,Mes local (1-12),month(local(bronze.spotify_streaming.ts))
+silver,silver.spotify_plays,day_of_week,int,NINGUNO,Día de la semana local: 1 = lunes ... 7 = domingo,dayofweek(local(bronze.spotify_streaming.ts))
+silver,silver.spotify_plays,hour_local,int,NINGUNO,Hora local (0-23),hour(local(bronze.spotify_streaming.ts))
+silver,silver.spotify_plays,ms_played,bigint,BAJO,Milisegundos reproducidos (validado >= 0),bronze.spotify_streaming.ms_played
+silver,silver.spotify_plays,minutes_played,double,BAJO,Minutos reproducidos (2 decimales),bronze.spotify_streaming.ms_played / 60000
+silver,silver.spotify_plays,is_stream,boolean,BAJO,Cuenta como stream: 30 s o más (regla de Spotify),bronze.spotify_streaming.ms_played >= 30000
+silver,silver.spotify_plays,content_type,string,NINGUNO,"track, episode o audiobook",según qué URI viene en bronze.spotify_streaming
+silver,silver.spotify_plays,track_name,string,BAJO,Nombre de la canción,bronze.spotify_streaming.master_metadata_track_name
+silver,silver.spotify_plays,artist_name,string,BAJO,Artista,bronze.spotify_streaming.master_metadata_album_artist_name
+silver,silver.spotify_plays,album_name,string,BAJO,Álbum,bronze.spotify_streaming.master_metadata_album_album_name
+silver,silver.spotify_plays,track_uri,string,NINGUNO,URI de la canción,bronze.spotify_streaming.spotify_track_uri
+silver,silver.spotify_plays,episode_name,string,BAJO,Episodio de podcast,bronze.spotify_streaming.episode_name
+silver,silver.spotify_plays,show_name,string,BAJO,Podcast,bronze.spotify_streaming.episode_show_name
+silver,silver.spotify_plays,platform_raw,string,MEDIO,Plataforma original (puede incluir modelo de teléfono: cuasi-identificador),bronze.spotify_streaming.platform
+silver,silver.spotify_plays,platform_family,string,NINGUNO,"Plataforma normalizada: Android, iOS, Windows, macOS, Linux, Web, Xbox, TV / Partner, Cast, Otro",platform_family(bronze.spotify_streaming.platform)
+silver,silver.spotify_plays,country_code,string,MEDIO,País ISO-2 ('Desconocido' si venía ZZ),bronze.spotify_streaming.conn_country
+silver,silver.spotify_plays,ip_hash,string,MEDIO,SEUDÓNIMO de la IP: SHA-256(ip + sal secreta). Permite contar IPs distintas sin leerlas,sha2(bronze.spotify_streaming.ip_addr + IP_SALT)
+silver,silver.spotify_plays,reason_start,string,BAJO,Por qué empezó,bronze.spotify_streaming.reason_start
+silver,silver.spotify_plays,reason_end,string,BAJO,Por qué terminó,bronze.spotify_streaming.reason_end
+silver,silver.spotify_plays,shuffle,boolean,BAJO,Aleatorio (nulo -> false),"coalesce(bronze.spotify_streaming.shuffle, false)"
+silver,silver.spotify_plays,skipped,boolean,BAJO,Se saltó (nulo -> false),"coalesce(bronze.spotify_streaming.skipped, false)"
+silver,silver.spotify_plays,offline,boolean,BAJO,Sin conexión (nulo -> false),"coalesce(bronze.spotify_streaming.offline, false)"
+silver,silver.spotify_plays,incognito_mode,boolean,MEDIO,Sesión privada (nulo -> false). Sensible,"coalesce(bronze.spotify_streaming.incognito_mode, false)"
+silver,silver.spotify_plays,source_type,string,NINGUNO,audio o video,bronze.spotify_streaming._source_type
+silver,silver.spotify_plays,source_file,string,NINGUNO,Archivo de origen (trazabilidad hasta el JSON),bronze.spotify_streaming._source_file
+silver,silver.spotify_plays,ingested_at,timestamp,NINGUNO,Momento de ingesta,bronze.spotify_streaming._ingested_at
+silver,silver.spotify_plays_rejected,play_id,string,MEDIO,Llave de la reproducción rechazada,sha2(...) igual que en Plata
+silver,silver.spotify_plays_rejected,user_id,string,MEDIO,Dueño del historial,bronze.spotify_streaming._user_id
+silver,silver.spotify_plays_rejected,ts,string,MEDIO,"Fecha original (sin convertir, para poder revisar por qué falló)",bronze.spotify_streaming.ts
+silver,silver.spotify_plays_rejected,ms_played,bigint,BAJO,Milisegundos originales,bronze.spotify_streaming.ms_played
+silver,silver.spotify_plays_rejected,content_id,string,NINGUNO,"URI de canción, episodio o capítulo","coalesce(track, episode, chapter URI)"
+silver,silver.spotify_plays_rejected,reject_reason,string,NINGUNO,"Motivo: ts_invalido, ms_played_invalido, sin_contenido, duplicado",- (reglas de silver.py)
+silver,silver.spotify_plays_rejected,_source_file,string,NINGUNO,Archivo de origen,bronze.spotify_streaming._source_file
+silver,silver.spotify_plays_rejected,_ingested_at,timestamp,NINGUNO,Momento de ingesta,bronze.spotify_streaming._ingested_at
+gold,gold.monthly_summary,user_id,string,MEDIO,Dueño del historial (seudónimo),silver.spotify_plays.user_id
+gold,gold.monthly_summary,year,int,NINGUNO,Año,silver.spotify_plays.year
+gold,gold.monthly_summary,month,int,NINGUNO,Mes,silver.spotify_plays.month
+gold,gold.monthly_summary,plays,bigint,NINGUNO,Número de reproducciones,count(*) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.monthly_summary,streams,bigint,NINGUNO,Reproducciones de 30 s o más,sum(is_stream) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.monthly_summary,hours_listened,double,NINGUNO,Horas escuchadas,sum(ms_played)/3.6e6 de silver.spotify_plays (solo content_type = 'track')
+gold,gold.monthly_summary,unique_tracks,bigint,NINGUNO,Canciones distintas,countDistinct(track_uri) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.monthly_summary,unique_artists,bigint,NINGUNO,Artistas distintos,countDistinct(artist_name) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.monthly_summary,skip_rate,double,NINGUNO,Tasa de saltos (0 a 1),avg(skipped) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.monthly_summary,shuffle_share,double,NINGUNO,Proporción de reproducciones en aleatorio,avg(shuffle) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,user_id,string,MEDIO,Dueño del historial (seudónimo),silver.spotify_plays.user_id
+gold,gold.top_artists,artist_name,string,BAJO,Artista,silver.spotify_plays.artist_name
+gold,gold.top_artists,plays,bigint,NINGUNO,Número de reproducciones,count(*) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,streams,bigint,NINGUNO,Reproducciones de 30 s o más,sum(is_stream) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,hours_listened,double,NINGUNO,Horas escuchadas,sum(ms_played)/3.6e6 de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,unique_tracks,bigint,NINGUNO,Canciones distintas del artista,countDistinct(track_uri) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,first_played,date,BAJO,Primera vez que se escuchó,min(play_date) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,last_played,date,BAJO,Última vez que se escuchó,max(play_date) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,skip_rate,double,NINGUNO,Tasa de saltos (0 a 1),avg(skipped) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_artists,rank,int,NINGUNO,Posición por horas escuchadas (1 = más escuchado),row_number() por horas desc
+gold,gold.top_tracks,user_id,string,MEDIO,Dueño del historial (seudónimo),silver.spotify_plays.user_id
+gold,gold.top_tracks,track_uri,string,NINGUNO,URI de la canción,silver.spotify_plays.track_uri
+gold,gold.top_tracks,track_name,string,BAJO,Canción,silver.spotify_plays.track_name
+gold,gold.top_tracks,artist_name,string,BAJO,Artista,silver.spotify_plays.artist_name
+gold,gold.top_tracks,plays,bigint,NINGUNO,Número de reproducciones,count(*) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_tracks,streams,bigint,NINGUNO,Reproducciones de 30 s o más,sum(is_stream) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_tracks,hours_listened,double,NINGUNO,Horas escuchadas,sum(ms_played)/3.6e6 de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_tracks,skip_rate,double,NINGUNO,Tasa de saltos (0 a 1),avg(skipped) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.top_tracks,rank,int,NINGUNO,Posición por reproducciones (1 = más escuchada),row_number() por plays desc
+gold,gold.hour_dow_activity,user_id,string,MEDIO,Dueño del historial (seudónimo),silver.spotify_plays.user_id
+gold,gold.hour_dow_activity,day_of_week,int,NINGUNO,Día de la semana (1 = lunes),silver.spotify_plays.day_of_week
+gold,gold.hour_dow_activity,hour_local,int,NINGUNO,Hora local,silver.spotify_plays.hour_local
+gold,gold.hour_dow_activity,plays,bigint,NINGUNO,Número de reproducciones,count(*) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.hour_dow_activity,hours_listened,double,NINGUNO,Horas escuchadas,sum(ms_played)/3.6e6 de silver.spotify_plays (solo content_type = 'track')
+gold,gold.hour_dow_activity,skip_rate,double,NINGUNO,Tasa de saltos (0 a 1),avg(skipped) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.platform_summary,user_id,string,MEDIO,Dueño del historial (seudónimo),silver.spotify_plays.user_id
+gold,gold.platform_summary,platform_family,string,NINGUNO,Plataforma normalizada,silver.spotify_plays.platform_family
+gold,gold.platform_summary,plays,bigint,NINGUNO,Número de reproducciones,count(*) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.platform_summary,hours_listened,double,NINGUNO,Horas escuchadas,sum(ms_played)/3.6e6 de silver.spotify_plays (solo content_type = 'track')
+gold,gold.platform_summary,skip_rate,double,NINGUNO,Tasa de saltos (0 a 1),avg(skipped) de silver.spotify_plays (solo content_type = 'track')
+gold,gold.ml_skip_features,play_id,string,MEDIO,Llave de la reproducción,silver.spotify_plays.play_id
+gold,gold.ml_skip_features,user_id,string,MEDIO,Dueño del historial (seudónimo),silver.spotify_plays.user_id
+gold,gold.ml_skip_features,played_at_utc,timestamp,MEDIO,Momento de la reproducción (para partir train/test por tiempo),silver.spotify_plays.played_at_utc
+gold,gold.ml_skip_features,year,int,NINGUNO,Año,silver.spotify_plays.year
+gold,gold.ml_skip_features,month,int,NINGUNO,Mes,silver.spotify_plays.month
+gold,gold.ml_skip_features,day_of_week,int,NINGUNO,Día de la semana,silver.spotify_plays.day_of_week
+gold,gold.ml_skip_features,hour_local,int,NINGUNO,Hora local,silver.spotify_plays.hour_local
+gold,gold.ml_skip_features,platform_family,string,NINGUNO,Plataforma,silver.spotify_plays.platform_family
+gold,gold.ml_skip_features,country_code,string,MEDIO,País,silver.spotify_plays.country_code
+gold,gold.ml_skip_features,content_type,string,NINGUNO,Siempre 'track',silver.spotify_plays.content_type
+gold,gold.ml_skip_features,artist_name,string,BAJO,Artista,silver.spotify_plays.artist_name
+gold,gold.ml_skip_features,track_uri,string,NINGUNO,Canción,silver.spotify_plays.track_uri
+gold,gold.ml_skip_features,reason_start,string,BAJO,Cómo empezó (se conoce ANTES de que termine: no es fuga),silver.spotify_plays.reason_start
+gold,gold.ml_skip_features,shuffle,boolean,BAJO,Aleatorio,silver.spotify_plays.shuffle
+gold,gold.ml_skip_features,offline,boolean,BAJO,Sin conexión,silver.spotify_plays.offline
+gold,gold.ml_skip_features,incognito_mode,boolean,MEDIO,Sesión privada,silver.spotify_plays.incognito_mode
+gold,gold.ml_skip_features,prev_skipped,boolean,BAJO,¿Se saltó la reproducción anterior?,lag(skipped) de silver.spotify_plays
+gold,gold.ml_skip_features,minutes_since_prev,double,BAJO,Minutos desde la reproducción anterior,diferencia de played_at_utc en silver.spotify_plays
+gold,gold.ml_skip_features,artist_plays_before,int,BAJO,Veces que se escuchó el artista ANTES de esta reproducción,row_number() por artista - 1
+gold,gold.ml_skip_features,track_plays_before,int,BAJO,Veces que se escuchó la canción ANTES,row_number() por canción - 1
+gold,gold.ml_skip_features,target_skipped,int,BAJO,TARGET del modelo: 1 si se saltó,silver.spotify_plays.skipped
+ops,ops.pipeline_runs,run_id,string,NINGUNO,Corrida del pipeline,- (orquestacion)
+ops,ops.pipeline_runs,stage,string,NINGUNO,"Etapa: bronze, silver, gold, quality, catalog, maintenance",-
+ops,ops.pipeline_runs,status,string,NINGUNO,SUCCESS o FAILED,-
+ops,ops.pipeline_runs,started_at,timestamp,NINGUNO,Inicio,-
+ops,ops.pipeline_runs,finished_at,timestamp,NINGUNO,Fin,-
+ops,ops.pipeline_runs,rows_out,bigint,NINGUNO,Filas escritas,-
+ops,ops.pipeline_runs,detail,string,NINGUNO,Error si falló,-
+ops,ops.quality_checks,run_id,string,NINGUNO,Corrida,-
+ops,ops.quality_checks,layer,string,NINGUNO,"Capa probada: bronze, silver, gold",-
+ops,ops.quality_checks,check_name,string,NINGUNO,Nombre de la prueba,- (gobernanza/quality.py)
+ops,ops.quality_checks,passed,boolean,NINGUNO,Pasó o no,-
+ops,ops.quality_checks,observed,string,NINGUNO,Valor observado,-
+ops,ops.quality_checks,expected,string,NINGUNO,Valor esperado,-
+ops,ops.quality_checks,checked_at,timestamp,NINGUNO,Cuándo,-
+ops,ops.ingestion_errors,batch_id,string,NINGUNO,Lote de ingesta,-
+ops,ops.ingestion_errors,source_file,string,NINGUNO,Archivo que no se pudo leer,-
+ops,ops.ingestion_errors,error,string,NINGUNO,Causa,-
+ops,ops.ingestion_errors,logged_at,timestamp,NINGUNO,Cuándo,-
