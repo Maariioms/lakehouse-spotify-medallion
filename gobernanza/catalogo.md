@@ -20,8 +20,9 @@
 | `ops.pipeline_runs` | ops | `s3a://lakehouse/ops/pipeline_runs` | 7 | NINGUNO | INTERNO | Ceci (DevOps) | - |
 | `ops.quality_checks` | ops | `s3a://lakehouse/ops/quality_checks` | 7 | NINGUNO | INTERNO | Paloma (Gobernanza) | bronze.spotify_streaming, silver.spotify_plays, silver.spotify_plays_rejected, gold.* |
 | `ops.ingestion_errors` | ops | `s3a://lakehouse/ops/ingestion_errors` | 4 | NINGUNO | INTERNO | Bernard (Ingesta) | JSON Streaming_History_* |
+| `ops.ml_model_runs` | ops | `s3a://lakehouse/ops/ml_model_runs` | 13 | NINGUNO | INTERNO | Ceci (MLOps) / Pablo (ML) | gold.ml_skip_features |
 
-Total: **12 tablas** y **147 columnas** documentadas.
+Total: **13 tablas** y **160 columnas** documentadas.
 
 ## `bronze.spotify_streaming`
 
@@ -262,7 +263,7 @@ Bitácora de cada etapa de cada corrida.
 | Columna | Tipo | PII | Descripción | Origen (linaje) |
 |---|---|---|---|---|
 | `run_id` | string | NINGUNO | Corrida del pipeline | - (orquestacion) |
-| `stage` | string | NINGUNO | Etapa: bronze, silver, gold, quality, catalog, maintenance | - |
+| `stage` | string | NINGUNO | Etapa: bronze, silver, gold, quality, catalog, maintenance, ml_train, bi_export | - |
 | `status` | string | NINGUNO | SUCCESS o FAILED | - |
 | `started_at` | timestamp | NINGUNO | Inicio | - |
 | `finished_at` | timestamp | NINGUNO | Fin | - |
@@ -301,3 +302,27 @@ Archivos que no se pudieron leer en la ingesta, con la causa.
 | `source_file` | string | NINGUNO | Archivo que no se pudo leer | - |
 | `error` | string | NINGUNO | Causa | - |
 | `logged_at` | timestamp | NINGUNO | Cuándo | - |
+
+## `ops.ml_model_runs`
+
+Métricas de cada entrenamiento del modelo de saltos y si se promovió.
+
+- Ruta: `s3a://lakehouse/ops/ml_model_runs` (Delta Lake)
+- Dueño: Ceci (MLOps) / Pablo (ML) · Script: `orquestacion/model_ops.py`
+- Acceso: INTERNO: DevOps y gobernanza (bitácoras y evidencias)
+
+| Columna | Tipo | PII | Descripción | Origen (linaje) |
+|---|---|---|---|---|
+| `run_id` | string | NINGUNO | Corrida del pipeline que entrenó el modelo | - (orquestacion) |
+| `trained_at` | timestamp | NINGUNO | Cuándo terminó el entrenamiento | - |
+| `model_name` | string | NINGUNO | Modelo ganador (mayor AUC-ROC en test) | - (ml/train.py) |
+| `auc_roc` | double | NINGUNO | AUC-ROC del ganador en test | - |
+| `avg_precision` | double | NINGUNO | Average precision del ganador en test | - |
+| `accuracy` | double | NINGUNO | Exactitud del ganador en test | - |
+| `f1` | double | NINGUNO | F1 de la clase 'salta' | - |
+| `baseline_accuracy` | double | NINGUNO | Exactitud de la línea base (siempre 'no salta') | - |
+| `n_train` | bigint | NINGUNO | Filas de entrenamiento (80% más antiguo) | - |
+| `n_test` | bigint | NINGUNO | Filas de prueba (20% más reciente) | - |
+| `min_auc` | double | NINGUNO | Umbral mínimo de AUC para promover (ML_MIN_AUC) | - |
+| `promoted` | boolean | NINGUNO | Si el modelo pasó el umbral y quedó como latest en el registro | - |
+| `artifact_uri` | string | NINGUNO | Ruta del modelo y sus métricas en MinIO | - |

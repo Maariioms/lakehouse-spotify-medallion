@@ -47,3 +47,8 @@ GOLD = {
 OPS_RUNS = lake_path("ops", "pipeline_runs")
 OPS_QUALITY = lake_path("ops", "quality_checks")
 OPS_ERRORS = lake_path("ops", "ingestion_errors")
+OPS_ML = lake_path("ops", "ml_model_runs")  # métricas de cada entrenamiento y si el modelo se promovió
+
+# --- MLOps: registro de modelos dentro del mismo bucket y umbral mínimo para promover un modelo ---
+MODEL_REGISTRY = "models/skip_model"    # s3://<bucket>/models/skip_model/<run_id>/ y .../latest/
+ML_MIN_AUC = float(os.environ.get("ML_MIN_AUC", "0.60"))

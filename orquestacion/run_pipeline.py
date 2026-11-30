@@ -1,7 +1,7 @@
-"""Orquestador del pipeline Bronce -> Plata -> Oro -> Calidad (-> Mantenimiento).
+"""Orquestador del pipeline Bronce -> Plata -> Oro -> Calidad -> Catálogo -> Mantenimiento -> Modelo de ML -> Export BI.
 
 Uso (dentro del contenedor):
-    python -m orquestacion.run_pipeline                      # todo: bronze, silver, gold, quality, maintenance
+    python -m orquestacion.run_pipeline                      # todo: bronze ... maintenance, ml_train, bi_export
     python -m orquestacion.run_pipeline --stage silver       # solo una etapa
     python -m orquestacion.run_pipeline --user-id ana --source-dir /data/raw/spotify_ana   # otro usuario
 
@@ -10,7 +10,8 @@ quality.run_quality_checks, maintenance.run_maintenance), así que Airflow, Dags
 Códigos de salida (Airflow los usa para decidir si reintenta):
     0 = todo bien
     1 = falla de infraestructura o de código (MinIO/Spark caídos, bug...): vale la pena reintentar
-    2 = falla por DATOS (pruebas de calidad falladas, carpeta de origen sin JSON): reintentar no lo arregla
+    2 = falla por DATOS (pruebas de calidad falladas, carpeta de origen sin JSON, modelo bajo el umbral de AUC):
+        reintentar no lo arregla
 """
 import argparse
 import sys
@@ -29,7 +30,8 @@ EXIT_OK, EXIT_FALLA, EXIT_DATOS = 0, 1, 2
 
 def es_error_de_datos(etapa: str, e: Exception) -> bool:
     """Errores que dependen de los datos y no de la infraestructura: reintentar no los arregla."""
-    return (etapa == "quality" and isinstance(e, AssertionError)) or (etapa == "bronze" and isinstance(e, FileNotFoundError))
+    return ((etapa in ("quality", "ml_train") and isinstance(e, AssertionError))
+            or (etapa == "bronze" and isinstance(e, FileNotFoundError)))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stage", default="all", choices=["all"] + ETAPAS)
     ap.add_argument("--source-dir", default=config.SOURCE_DIR, help="carpeta con los Streaming_History_*.json")
     ap.add_argument("--user-id", default=config.USER_ID, help="identificador del dueño del historial")
-    ap.add_argument("--no-strict", action="store_true", help="las pruebas de calidad falladas no detienen el pipeline")
+    ap.add_argument("--no-strict", action="store_true", help="las pruebas de calidad falladas (y un modelo bajo el umbral) no detienen el pipeline")
     ap.add_argument("--run-id", default=None, help="id de corrida compartido entre etapas (Airflow pasa el suyo)")
     args = ap.parse_args(argv)
 
@@ -63,6 +65,12 @@ def main(argv: list[str] | None = None) -> int:
                     run.rows_out = catalog.publish_catalog(spark, run_id)
                 elif etapa == "maintenance":
                     run.rows_out = maintenance.run_maintenance(spark)
+                elif etapa == "ml_train":
+                    from orquestacion import model_ops  # import diferido: scikit-learn y deltalake solo aquí
+                    run.rows_out = model_ops.run_ml_train(spark, run_id, strict=not args.no_strict)
+                elif etapa == "bi_export":
+                    from orquestacion import model_ops
+                    run.rows_out = model_ops.run_bi_export()
     except Exception as e:  # noqa: BLE001 - StageRun ya dejó la etapa como FAILED en la bitácora
         if es_error_de_datos(etapa, e):
             log.error("el pipeline se detuvo por los DATOS en la etapa %s: %s", etapa, e)

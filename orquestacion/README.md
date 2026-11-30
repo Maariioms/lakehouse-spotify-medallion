@@ -8,9 +8,10 @@ con **GitHub Actions** y vigila la salud del pipeline y del almacenamiento. Cump
 
 | Archivo | Qué hace |
 |---|---|
-| `dags/lakehouse_spotify_dag.py` | DAG `lakehouse_spotify_medallion`: 6 etapas, cron, reintentos con backoff, política de fallos |
+| `dags/lakehouse_spotify_dag.py` | DAG `lakehouse_spotify_medallion`: 8 etapas + salud, cron, reintentos con backoff, política de fallos |
 | `run_pipeline.py` | CLI que corre una etapa o todas. Acepta `--run-id` y distingue los errores de datos (código de salida 2) |
 | `stages.py` | Lista de etapas en orden. La comparten el CLI, el DAG y el monitoreo |
+| `model_ops.py` | Etapas `ml_train` (entrena `ml/train.py`, compuerta de AUC, registro del modelo en MinIO, bitácora `ops/ml_model_runs`) y `bi_export` (corre `bi/export_gold.py`) |
 | `health_check.py` | Reporte de salud: bitácora `ops/pipeline_runs`, espacio en disco y capas no vacías |
 | `alerts.py` | Alertas: log con nivel ERROR y webhook opcional (`ALERT_WEBHOOK_URL`) |
 | `Dockerfile`, `requirements-airflow.txt` | Imagen del orquestador: Airflow, Docker SDK y `deltalake` |
@@ -24,13 +25,14 @@ flowchart LR
     CRON["cron 0 3 * * *<br/>(03:00 CDMX)"] --> B
     B[bronze<br/>JSON → Bronce] --> S[silver<br/>limpieza, sin IP] --> G[gold<br/>6 tablas BI/ML]
     G --> Q[quality<br/>42 pruebas] --> C[catalog<br/>catálogo y linaje] --> M[maintenance<br/>OPTIMIZE / VACUUM]
-    M --> H[health_check<br/>trigger_rule = all_done]
-    B & S & G & Q & C & M -. "docker exec lh_spark<br/>run_pipeline --stage X --run-id {run_id}" .-> SP[(Spark + Delta<br/>MinIO)]
+    M --> ML[ml_train<br/>3 modelos + compuerta AUC<br/>+ registro en MinIO] --> BI[bi_export<br/>Oro → CSV Power BI]
+    BI --> H[health_check<br/>trigger_rule = all_done]
+    B & S & G & Q & C & M & ML & BI -. "docker exec lh_spark<br/>run_pipeline --stage X --run-id {run_id}" .-> SP[(Spark + Delta<br/>MinIO)]
     H -. lee ops/pipeline_runs<br/>y las capas .-> SP
-    B & S & G & Q & C & M & H -. on_failure_callback .-> AL[Alerta:<br/>log ERROR + webhook opcional]
+    B & S & G & Q & C & M & ML & BI & H -. on_failure_callback .-> AL[Alerta:<br/>log ERROR + webhook opcional]
 ```
 
-- **Etapas y dependencias:** `bronze → silver → gold → quality → catalog → maintenance → health_check`. Es un flujo lineal: cada capa lee la anterior, `quality` revisa las tres capas, `catalog` publica el catálogo solo si los datos pasaron las pruebas y `maintenance` compacta al final.
+- **Etapas y dependencias:** `bronze → silver → gold → quality → catalog → maintenance → ml_train → bi_export → health_check`. Es un flujo lineal: cada capa lee la anterior, `quality` revisa las tres capas, `catalog` publica el catálogo solo si los datos pasaron las pruebas, `maintenance` compacta, y al final se consumen los datos de Oro: se reentrena el modelo y se exportan los CSV del tablero. Así el modelo y el tablero **nunca** se alimentan de datos que no pasaron las pruebas.
 - **Cómo se ejecuta cada etapa:** Airflow no instala Spark. Cada tarea hace `docker exec` en el contenedor `lh_spark` por el socket de Docker, ahí corre `python -m orquestacion.run_pipeline --stage <etapa>` y el log de Spark aparece en el log de la tarea. Todas las etapas reciben el `run_id` de Airflow, así que una corrida del DAG queda como **una sola corrida** en `ops/pipeline_runs`.
 - **Programación:** `PIPELINE_SCHEDULE` (por defecto `0 3 * * *`, todos los días a las 03:00 hora de Ciudad de México), con `catchup=False` y `max_active_runs=1`.
 - **Reintentos:** 3 por tarea (`PIPELINE_RETRIES`) con backoff exponencial: 1 min, luego ~2 y ~4 min, con un tope de 15 min. Cada etapa tiene un timeout de 60 min.
@@ -41,11 +43,29 @@ flowchart LR
 | Situación | Código de `run_pipeline` | Qué hace el DAG |
 |---|---|---|
 | MinIO o Spark caídos, contenedor detenido, timeout, bug | `1` | **Reintenta** con backoff y, si se agotan los reintentos, falla y manda alerta |
-| Pruebas de calidad falladas (`quality`), carpeta de origen sin JSON (`bronze`) | `2` | **Falla sin reintentar** (los mismos datos vuelven a fallar) y manda alerta. `catalog` y `maintenance` quedan en `upstream_failed`: no se publica el catálogo ni se compacta un lake con datos malos |
+| Pruebas de calidad falladas (`quality`), carpeta de origen sin JSON (`bronze`), modelo bajo el umbral de AUC (`ml_train`) | `2` | **Falla sin reintentar** (los mismos datos vuelven a fallar) y manda alerta. `catalog` y `maintenance` quedan en `upstream_failed`: no se publica el catálogo ni se compacta un lake con datos malos |
 | Bronce sin archivos nuevos | `0` | **No es un fallo**: registra 0 filas y las demás capas se reconstruyen (todo es idempotente) |
 | Cualquier etapa falla | — | `health_check` corre de todos modos (`all_done`), deja evidencia y falla si el estado es ERROR |
 
-Para que una prueba de calidad fallida **no** detenga el pipeline, dispara el DAG con `{"strict": false}`.
+Para que una prueba de calidad fallida o un modelo bajo el umbral **no** detengan el pipeline, dispara el DAG con `{"strict": false}`.
+
+## MLOps: entrenamiento, compuerta y registro del modelo
+
+La etapa `ml_train` automatiza el modelo de Pablo (`ml/train.py`) en cada corrida:
+
+1. **Entrena y compara** línea base, Regresión Logística y Gradient Boosting sobre `gold/ml_skip_features`, con split temporal 80/20.
+2. **Compuerta de calidad:** el ganador debe tener AUC-ROC ≥ `ML_MIN_AUC` (por defecto 0.60) y superar a la línea base. Si no, la tarea falla con código 2 (sin reintentos) y manda alerta.
+3. **Registro de modelos en MinIO:** `s3://lakehouse/models/skip_model/<run_id>/` guarda `model.pkl` y `metrics.json` de **cada** corrida (versionado). `models/skip_model/latest/` solo se actualiza si el modelo pasó la compuerta.
+4. **Bitácora de experimentos:** una fila por entrenamiento en `ops/ml_model_runs` (modelo, AUC, F1, exactitud vs. línea base, filas, umbral, promovido, ruta del artefacto). Está documentada en el catálogo de gobernanza.
+5. **Monitoreo:** `health_check` muestra el último modelo y da WARN si no se promovió.
+
+Después, `bi_export` corre `bi/export_gold.py` y deja los CSV en `bi/data/` (ignorada por git), listos para *Actualizar* en Power BI.
+
+```bash
+docker compose exec spark python -m orquestacion.run_pipeline --stage ml_train    # solo reentrenar
+docker compose exec spark python -m orquestacion.run_pipeline --stage bi_export   # solo exportar para BI
+docker compose exec spark python -m ml.predict --input entrada.csv --output predicciones.csv   # inferencia
+```
 
 ## Monitoreo y alertas
 
@@ -107,7 +127,7 @@ Para reproducirlo en tu máquina, desde la raíz del repo:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-python -m compileall -q common ingesta transformacion gobernanza orquestacion
+python -m compileall -q common ingesta transformacion gobernanza orquestacion ml bi
 PY=$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
 pip install "apache-airflow==3.3.1" --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.1/constraints-${PY}.txt"
 pip install "apache-airflow==3.3.1" -r orquestacion/requirements-ci.txt
@@ -122,4 +142,5 @@ Para correr el workflow tal cual en tu máquina, puedes usar [`act`](https://git
 
 - **Socket de Docker:** Airflow necesita `/var/run/docker.sock` para hacer `docker exec` en `lh_spark`. Es cómodo en local, pero da control total sobre Docker. En producción se usaría un cluster de Spark con `SparkSubmitOperator` o `KubernetesPodOperator`. En Linux pon `DOCKER_GID=$(stat -c %g /var/run/docker.sock)` en `.env`.
 - Si una tarea llega al timeout, Airflow la marca como fallida, pero el proceso dentro de `lh_spark` puede seguir hasta terminar. El siguiente intento es seguro porque las etapas son idempotentes.
-- **ML y BI todavía no tienen script** (`ml/` y `bi/` solo tienen su README), así que no aparecen como tareas. Cuando Pablo tenga, por ejemplo, `ml/train.py`, basta con agregar una etapa en `stages.py` y en `run_pipeline.py`, o una tarea después de `gold`.
+- `ml_train` corre en el mismo contenedor de Spark (scikit-learn viene en la imagen; `deltalake==0.18.2` se instala en `infra/Dockerfile`). Después de jalar estos cambios hay que reconstruir la imagen: `docker compose up -d --build spark`.
+- El tablero `.pbix` se abre en Power BI Desktop (Windows), que no se puede automatizar en Docker: el pipeline deja los CSV listos y el tablero solo se *Actualiza*.

@@ -197,7 +197,7 @@ GOLD_COLS = {
 OPS_COLS = {
     "pipeline_runs": [
         ("run_id", "string", "Corrida del pipeline", "NINGUNO", "- (orquestacion)"),
-        ("stage", "string", "Etapa: bronze, silver, gold, quality, catalog, maintenance", "NINGUNO", "-"),
+        ("stage", "string", "Etapa: bronze, silver, gold, quality, catalog, maintenance, ml_train, bi_export", "NINGUNO", "-"),
         ("status", "string", "SUCCESS o FAILED", "NINGUNO", "-"),
         ("started_at", "timestamp", "Inicio", "NINGUNO", "-"),
         ("finished_at", "timestamp", "Fin", "NINGUNO", "-"),
@@ -218,6 +218,21 @@ OPS_COLS = {
         ("source_file", "string", "Archivo que no se pudo leer", "NINGUNO", "-"),
         ("error", "string", "Causa", "NINGUNO", "-"),
         ("logged_at", "timestamp", "Cuándo", "NINGUNO", "-"),
+    ],
+    "ml_model_runs": [
+        ("run_id", "string", "Corrida del pipeline que entrenó el modelo", "NINGUNO", "- (orquestacion)"),
+        ("trained_at", "timestamp", "Cuándo terminó el entrenamiento", "NINGUNO", "-"),
+        ("model_name", "string", "Modelo ganador (mayor AUC-ROC en test)", "NINGUNO", "- (ml/train.py)"),
+        ("auc_roc", "double", "AUC-ROC del ganador en test", "NINGUNO", "-"),
+        ("avg_precision", "double", "Average precision del ganador en test", "NINGUNO", "-"),
+        ("accuracy", "double", "Exactitud del ganador en test", "NINGUNO", "-"),
+        ("f1", "double", "F1 de la clase 'salta'", "NINGUNO", "-"),
+        ("baseline_accuracy", "double", "Exactitud de la línea base (siempre 'no salta')", "NINGUNO", "-"),
+        ("n_train", "bigint", "Filas de entrenamiento (80% más antiguo)", "NINGUNO", "-"),
+        ("n_test", "bigint", "Filas de prueba (20% más reciente)", "NINGUNO", "-"),
+        ("min_auc", "double", "Umbral mínimo de AUC para promover (ML_MIN_AUC)", "NINGUNO", "-"),
+        ("promoted", "boolean", "Si el modelo pasó el umbral y quedó como latest en el registro", "NINGUNO", "-"),
+        ("artifact_uri", "string", "Ruta del modelo y sus métricas en MinIO", "NINGUNO", "-"),
     ],
 }
 
@@ -256,6 +271,8 @@ CATALOGO = [
        ["bronze.spotify_streaming", "silver.spotify_plays", "silver.spotify_plays_rejected", "gold.*"], "gobernanza/quality.py"),
     _t("ops", "ingestion_errors", config.OPS_ERRORS, "Archivos que no se pudieron leer en la ingesta, con la causa",
        "Bernard (Ingesta)", OPS_COLS["ingestion_errors"], ["JSON Streaming_History_*"], "ingesta/bronze.py"),
+    _t("ops", "ml_model_runs", config.OPS_ML, "Métricas de cada entrenamiento del modelo de saltos y si se promovió",
+       "Ceci (MLOps) / Pablo (ML)", OPS_COLS["ml_model_runs"], ["gold.ml_skip_features"], "orquestacion/model_ops.py"),
 ]
 
 # Tablas que el propio catálogo escribe en el lake (también quedan documentadas)

@@ -1,6 +1,6 @@
 """DAG de Airflow 3: pipeline Medallion del Lakehouse de Spotify, de punta a punta y sin ejecuciones manuales.
 
-    bronze -> silver -> gold -> quality -> catalog -> maintenance -> health_check
+    bronze -> silver -> gold -> quality -> catalog -> maintenance -> ml_train -> bi_export -> health_check
 
 Cada etapa corre `python -m orquestacion.run_pipeline --stage <etapa>` DENTRO del contenedor de Spark (lh_spark), por el
 socket de Docker. Ahí ya están Spark, Delta Lake, los JAR de S3A y los JSON de Spotify, así que Airflow no duplica nada de eso.
@@ -8,7 +8,8 @@ Todas las etapas comparten el run_id de Airflow, así que en ops/pipeline_runs u
 
 Política de fallos:
   - Infraestructura (código de salida 1: MinIO o Spark caídos, contenedor detenido, timeout): se reintenta con backoff exponencial.
-  - Datos (código de salida 2: pruebas de calidad falladas, carpeta de origen sin JSON): la tarea FALLA sin reintentar,
+  - Datos (código de salida 2: pruebas de calidad falladas, carpeta de origen sin JSON, modelo con AUC bajo el umbral):
+    la tarea FALLA sin reintentar,
     se manda la alerta y las etapas siguientes quedan en upstream_failed (no se publica un catálogo ni se compacta un lake
     con datos malos). Para continuar aunque falle una prueba, dispara el DAG con el parámetro strict=false.
   - Bronce sin archivos nuevos NO es un fallo: registra 0 filas y el resto se reconstruye igual (todo es idempotente).
@@ -98,7 +99,7 @@ def make_stage_task(stage: str) -> Any:
 
 with DAG(
     dag_id="lakehouse_spotify_medallion",
-    description="Bronce -> Plata -> Oro -> Calidad -> Catálogo -> Mantenimiento -> Salud",
+    description="Bronce -> Plata -> Oro -> Calidad -> Catálogo -> Mantenimiento -> ML -> BI -> Salud",
     schedule=SCHEDULE,
     start_date=pendulum.datetime(2026, 11, 1, tz=TIMEZONE),
     catchup=False,
@@ -107,9 +108,9 @@ with DAG(
     params={
         "source_dir": Param(SOURCE_DIR, type="string", description="Carpeta de los JSON dentro del contenedor de Spark"),
         "user_id": Param(USER_ID, type="string", description="Dueño del historial"),
-        "strict": Param(True, type="boolean", description="Si es false, una prueba de calidad fallida no detiene el pipeline"),
+        "strict": Param(True, type="boolean", description="Si es false, una prueba de calidad fallida o un modelo bajo el umbral no detienen el pipeline"),
     },
-    tags=["lakehouse", "spotify", "medallion", "delta"],
+    tags=["lakehouse", "spotify", "medallion", "delta", "mlops"],
     doc_md=__doc__,
 ) as dag:
 

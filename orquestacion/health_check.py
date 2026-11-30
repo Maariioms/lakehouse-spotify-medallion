@@ -4,6 +4,7 @@ Revisa:
   1. Bitácora ops/pipeline_runs: última corrida, estado y duración de cada etapa, fallos recientes y antigüedad de los datos.
   2. Almacenamiento: espacio libre del volumen de MinIO, tamaño de cada capa en el bucket, y que las tablas de
      Bronce, Plata y Oro existan y no estén vacías.
+  3. Modelo de ML: último entrenamiento en ops/ml_model_runs, sus métricas y si quedó promovido en el registro.
 
 Estado global: OK, WARN (avisos) o ERROR (algo está roto). Con ERROR el comando sale con código 1 y deja una alerta.
 
@@ -82,6 +83,7 @@ class Report:
     recent_failures: list[dict[str, Any]] = field(default_factory=list)
     storage: dict[str, Any] = field(default_factory=dict)
     tables: list[dict[str, Any]] = field(default_factory=list)
+    model: dict[str, Any] = field(default_factory=dict)
     issues: list[dict[str, str]] = field(default_factory=list)
 
     def add(self, level: str, message: str) -> None:
@@ -243,6 +245,25 @@ def check_tables(settings: Settings, report: Report) -> None:
             report.add(ERROR, f"la capa {layer} no tiene datos")
 
 
+# ----------------------------------------------------------------------------- modelo de ML
+def check_model(settings: Settings, report: Report) -> None:
+    try:
+        runs = _open_table(settings, _rel(config.OPS_ML)).to_pyarrow_dataset().to_table().to_pandas()
+    except Exception:  # noqa: BLE001 - la tabla aparece después del primer ml_train
+        report.add(WARN, "no hay modelo entrenado todavía (ops/ml_model_runs no existe)")
+        return
+    if runs.empty:
+        report.add(WARN, "ops/ml_model_runs está vacía: no hay modelo entrenado")
+        return
+    last = runs.sort_values("trained_at").iloc[-1]
+    report.model = {k: (v.isoformat() if hasattr(v, "isoformat") else v.item() if hasattr(v, "item") else v)
+                    for k, v in last.to_dict().items()}
+    report.model["trainings"] = int(len(runs))
+    if not bool(last["promoted"]):
+        report.add(WARN, f"el último modelo ({last['model_name']}, AUC-ROC {last['auc_roc']:.4f}) no pasó la compuerta "
+                         f"(mínimo {last['min_auc']:.2f}); latest sigue apuntando al anterior")
+
+
 # ----------------------------------------------------------------------------- reporte
 def build_report(settings: Settings | None = None) -> Report:
     settings = settings or Settings.from_env()
@@ -250,6 +271,7 @@ def build_report(settings: Settings | None = None) -> Report:
     check_pipeline_runs(settings, report)
     check_storage(settings, report)
     check_tables(settings, report)
+    check_model(settings, report)
     return report
 
 
@@ -268,6 +290,10 @@ def log_report(report: Report) -> None:
         log.info("  capa %-8s %10.2f MB", layer, mb)
     for t in report.tables:
         log.info("  tabla %-32s %s filas=%s", t["table"], "ok " if t["exists"] else "NO ", t["rows"])
+    if report.model:
+        m = report.model
+        log.info("modelo %s | AUC-ROC=%.4f | F1=%.4f | promovido=%s | %s", m["model_name"], m["auc_roc"], m["f1"],
+                 m["promoted"], m["artifact_uri"])
     for issue in report.issues:
         log.log(logging.ERROR if issue["level"] == ERROR else logging.WARNING, "%s: %s", issue["level"], issue["message"])
     log.log(logging.ERROR if report.status == ERROR else logging.INFO, "ESTADO GLOBAL: %s", report.status)

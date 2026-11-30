@@ -30,7 +30,7 @@ jobs:
           cache-dependency-path: orquestacion/requirements-*.txt
 
       - name: Revisar sintaxis de todo el código (compileall)
-        run: python -m compileall -q common ingesta transformacion gobernanza orquestacion
+        run: python -m compileall -q common ingesta transformacion gobernanza orquestacion ml bi
 
       - name: Instalar Airflow (con constraints oficiales) y dependencias de pruebas
         run: |

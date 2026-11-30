@@ -129,7 +129,7 @@ gold,gold.ml_skip_features,artist_plays_before,int,BAJO,Veces que se escuchó el
 gold,gold.ml_skip_features,track_plays_before,int,BAJO,Veces que se escuchó la canción ANTES,row_number() por canción - 1
 gold,gold.ml_skip_features,target_skipped,int,BAJO,TARGET del modelo: 1 si se saltó,silver.spotify_plays.skipped
 ops,ops.pipeline_runs,run_id,string,NINGUNO,Corrida del pipeline,- (orquestacion)
-ops,ops.pipeline_runs,stage,string,NINGUNO,"Etapa: bronze, silver, gold, quality, catalog, maintenance",-
+ops,ops.pipeline_runs,stage,string,NINGUNO,"Etapa: bronze, silver, gold, quality, catalog, maintenance, ml_train, bi_export",-
 ops,ops.pipeline_runs,status,string,NINGUNO,SUCCESS o FAILED,-
 ops,ops.pipeline_runs,started_at,timestamp,NINGUNO,Inicio,-
 ops,ops.pipeline_runs,finished_at,timestamp,NINGUNO,Fin,-
@@ -146,3 +146,16 @@ ops,ops.ingestion_errors,batch_id,string,NINGUNO,Lote de ingesta,-
 ops,ops.ingestion_errors,source_file,string,NINGUNO,Archivo que no se pudo leer,-
 ops,ops.ingestion_errors,error,string,NINGUNO,Causa,-
 ops,ops.ingestion_errors,logged_at,timestamp,NINGUNO,Cuándo,-
+ops,ops.ml_model_runs,run_id,string,NINGUNO,Corrida del pipeline que entrenó el modelo,- (orquestacion)
+ops,ops.ml_model_runs,trained_at,timestamp,NINGUNO,Cuándo terminó el entrenamiento,-
+ops,ops.ml_model_runs,model_name,string,NINGUNO,Modelo ganador (mayor AUC-ROC en test),- (ml/train.py)
+ops,ops.ml_model_runs,auc_roc,double,NINGUNO,AUC-ROC del ganador en test,-
+ops,ops.ml_model_runs,avg_precision,double,NINGUNO,Average precision del ganador en test,-
+ops,ops.ml_model_runs,accuracy,double,NINGUNO,Exactitud del ganador en test,-
+ops,ops.ml_model_runs,f1,double,NINGUNO,F1 de la clase 'salta',-
+ops,ops.ml_model_runs,baseline_accuracy,double,NINGUNO,Exactitud de la línea base (siempre 'no salta'),-
+ops,ops.ml_model_runs,n_train,bigint,NINGUNO,Filas de entrenamiento (80% más antiguo),-
+ops,ops.ml_model_runs,n_test,bigint,NINGUNO,Filas de prueba (20% más reciente),-
+ops,ops.ml_model_runs,min_auc,double,NINGUNO,Umbral mínimo de AUC para promover (ML_MIN_AUC),-
+ops,ops.ml_model_runs,promoted,boolean,NINGUNO,Si el modelo pasó el umbral y quedó como latest en el registro,-
+ops,ops.ml_model_runs,artifact_uri,string,NINGUNO,Ruta del modelo y sus métricas en MinIO,-

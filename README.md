@@ -57,7 +57,7 @@ cp .env.example .env     # edita SPOTIFY_DIR con la ruta a tu carpeta de Streami
 # 2. Construye la imagen (descarga Delta y el conector S3 una sola vez) y levanta MinIO + Spark
 docker compose up -d --build
 
-# 3. Corre todo el pipeline: Bronce -> Plata -> Oro -> Calidad -> Mantenimiento (unos 9 minutos desde cero)
+# 3. Corre todo el pipeline: Bronce -> Plata -> Oro -> Calidad -> Catálogo -> Mantenimiento -> Modelo de ML -> Export BI
 docker compose exec spark python -m orquestacion.run_pipeline
 
 # 4. Revisa el lake en la consola de MinIO: http://localhost:9011  (minioadmin / minioadmin123)
@@ -100,6 +100,8 @@ Todas son tablas Delta en `s3a://lakehouse/<capa>/<tabla>`.
 | Oro | `gold/platform_summary` | Desde qué dispositivo se escucha. |
 | Oro | `gold/ml_skip_features` | Una fila por reproducción con variables para predecir `target_skipped`. |
 | Ops | `ops/pipeline_runs`, `ops/quality_checks`, `ops/ingestion_errors` | Bitácora de corridas, resultado de cada prueba de calidad y archivos que no se pudieron leer. |
+| Ops | `ops/ml_model_runs` | Métricas de cada entrenamiento del modelo y si se promovió. |
+| Modelos | `models/skip_model/<run_id>/`, `models/skip_model/latest/` | Registro del modelo: `model.pkl` y `metrics.json` por corrida (no es tabla Delta). |
 
 ## Consumir la capa Oro (BI y ML)
 

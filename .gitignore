@@ -19,3 +19,6 @@ derby.log
 # Entornos locales de Python / Airflow
 .venv/
 .airflow/
+
+# Artefactos del modelo (se versionan en MinIO: s3://lakehouse/models/skip_model/<run_id>/)
+ml/artifacts/

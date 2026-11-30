@@ -27,12 +27,21 @@ def _runs(status_por_etapa: dict[str, str], hace_horas: float = 1) -> "pa.Table"
     return pa.Table.from_pylist(filas)
 
 
+def _ml_run(promoted: bool, auc: float = 0.8) -> "pa.Table":
+    return pa.Table.from_pylist([{
+        "run_id": "r1", "trained_at": datetime.now(timezone.utc), "model_name": "GradientBoosting", "auc_roc": auc,
+        "avg_precision": 0.7, "accuracy": 0.8, "f1": 0.7, "baseline_accuracy": 0.666, "n_train": 80, "n_test": 20,
+        "min_auc": 0.6, "promoted": promoted, "artifact_uri": "s3://lakehouse/models/skip_model/r1/",
+    }])
+
+
 @pytest.fixture
 def lake(tmp_path):
     datos = pa.table({"x": [1, 2, 3]})
     for tablas in hc.LAYER_TABLES.values():
         for path, _ in tablas:
             _write(tmp_path, hc._rel(path), datos)
+    _write(tmp_path, hc._rel(config.OPS_ML), _ml_run(promoted=True))
     return tmp_path
 
 
@@ -85,3 +94,18 @@ def test_sin_bitacora_es_error(lake) -> None:
     report = hc.build_report(_settings(lake))
     assert report.status == hc.ERROR
     assert any("pipeline_runs" in i["message"] for i in report.issues)
+
+
+def test_modelo_reportado(lake) -> None:
+    _write(lake, hc._rel(config.OPS_RUNS), _runs({e: "SUCCESS" for e in ETAPAS}))
+    report = hc.build_report(_settings(lake))
+    assert report.model["model_name"] == "GradientBoosting"
+    assert report.model["promoted"] is True
+
+
+def test_modelo_no_promovido_es_aviso(lake) -> None:
+    _write(lake, hc._rel(config.OPS_RUNS), _runs({e: "SUCCESS" for e in ETAPAS}))
+    _write(lake, hc._rel(config.OPS_ML), _ml_run(promoted=False, auc=0.55))
+    report = hc.build_report(_settings(lake))
+    assert report.status == hc.WARN
+    assert any("no pasó la compuerta" in i["message"] for i in report.issues)
