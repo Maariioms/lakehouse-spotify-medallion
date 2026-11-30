@@ -2,8 +2,8 @@
 # (así el pipeline no necesita internet al correr y cualquiera del equipo lo replica igual).
 FROM jupyter/pyspark-notebook:spark-3.5.0
 
-# delta-spark (API de Python) y boto3 (crear el bucket en MinIO)
-RUN pip install --no-cache-dir delta-spark==3.1.0 boto3
+# delta-spark (API de Python), boto3 (crear el bucket en MinIO) y dependencias de ML
+RUN pip install --no-cache-dir delta-spark==3.1.0 boto3 deltalake scikit-learn joblib
 
 # Etapas ml_train y bi_export: leen Oro sin Spark. deltalake 0.18.2 porque la 1.x no es compatible con el pyarrow
 # de esta imagen. scikit-learn, pandas y joblib ya vienen en la imagen base (scipy-notebook).

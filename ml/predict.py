@@ -93,18 +93,57 @@ def predecir(df_crudo: pd.DataFrame) -> pd.DataFrame:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Inferencia: predice si una canción se va a saltar")
-    ap.add_argument("--input", required=True,
-                    help="CSV de entrada con columnas de gold/ml_skip_features")
-    ap.add_argument("--output", default="predicciones.csv",
-                    help="CSV de salida con prob_salta y pred_salta (default: predicciones.csv)")
+    ap.add_argument("--input", default=None,
+                    help="CSV de entrada con columnas de gold/ml_skip_features. Si no se indica, toma 10 filas de la capa Oro automáticamente.")
+    ap.add_argument("--output", default="ml/predicciones.csv",
+                    help="CSV de salida con prob_salta y pred_salta (default: ml/predicciones.csv)")
+    ap.add_argument("--endpoint", default="http://minio:9000",
+                    help="URL de MinIO si se lee de la capa Oro (default: http://minio:9000)")
     args = ap.parse_args(argv)
 
     try:
-        df = pd.read_csv(args.input)
-        print(f"[predict] Leídas {len(df):,} filas de {args.input}")
+        if args.input:
+            df = pd.read_csv(args.input)
+            print(f"[predict] Leídas {len(df):,} filas de {args.input}")
+        else:
+            # Modo automático para exposición: lee una muestra representativa directo de la capa Oro en Delta
+            print("[predict] No se proporcionó --input. Extrayendo muestra automática desde capa Oro (gold/ml_skip_features)...")
+            try:
+                from common.spark_session import get_spark
+                spark = get_spark("ml_predict_sample")
+                df = spark.read.format("delta").load("s3a://lakehouse/gold/ml_skip_features").limit(10).toPandas()
+            except Exception:
+                from deltalake import DeltaTable
+                storage = {
+                    "AWS_ENDPOINT_URL": args.endpoint,
+                    "AWS_ACCESS_KEY_ID": "minioadmin",
+                    "AWS_SECRET_ACCESS_KEY": "minioadmin123",
+                    "AWS_ALLOW_HTTP": "true",
+                    "AWS_REGION": "us-east-1",
+                }
+                dt = DeltaTable("s3://lakehouse/gold/ml_skip_features", storage_options=storage)
+                import pyarrow.dataset as ds
+                df = ds.dataset(dt.file_uris(), filesystem=dt._storage_options).to_table().to_pandas().head(10)
+
         resultado = predecir(df)
         resultado.to_csv(args.output, index=False)
-        print(f"[predict] Predicciones guardadas en {args.output}")
+        print(f"[predict] Predicciones guardadas en {args.output}\n")
+
+        # Visualización elegante para terminal / presentación
+        cols_presentacion = [
+            c for c in ["artist_name", "platform_family", "reason_start", "shuffle", "minutes_since_prev", "prob_salta", "pred_salta"]
+            if c in resultado.columns
+        ]
+        vista = resultado[cols_presentacion].copy()
+        if "minutes_since_prev" in vista.columns:
+            vista["minutes_since_prev"] = vista["minutes_since_prev"].round(1)
+        vista["resultado"] = vista["pred_salta"].map({1: "⏭️  SALTA", 0: "🎧  ESCUCHA"})
+
+        print("=" * 85)
+        print("                     VISTA PREVIA DE PREDICCIONES (ML)")
+        print("=" * 85)
+        print(vista.to_string(index=False))
+        print("=" * 85)
         return 0
     except Exception as e:  # noqa: BLE001
         print(f"[predict] ERROR: {e}", file=sys.stderr)

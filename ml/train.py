@@ -74,7 +74,27 @@ def _leer_datos(endpoint: str, access_key: str, secret_key: str) -> pd.DataFrame
     tabla = "s3://lakehouse/gold/ml_skip_features"
     print(f"[train] Leyendo {tabla} desde {endpoint} ...")
     t0 = time.time()
-    df = DeltaTable(tabla, storage_options=storage).to_pandas()
+    try:
+        # Intentar primero con Spark si estamos dentro del contenedor
+        from common.spark_session import get_spark
+        spark = get_spark("ml_train")
+        df = spark.read.format("delta").load("s3a://lakehouse/gold/ml_skip_features").toPandas()
+    except Exception as e:
+        print(f"[train] Spark no disponible ({e}), intentando con deltalake...")
+        try:
+            from deltalake import DeltaTable
+            dt = DeltaTable(tabla, storage_options=storage)
+            # datafusion o rust engine
+            try:
+                import pyarrow.interchange as pai
+                df = dt.to_pandas()
+            except Exception:
+                import pyarrow.dataset as ds
+                df = ds.dataset(dt.file_uris(), filesystem=dt._storage_options).to_table().to_pandas()
+        except ImportError as err:
+            raise ImportError(
+                "Instala 'deltalake': pip install deltalake  (o usa requirements-ml.txt)"
+            ) from err
     print(f"[train] {len(df):,} filas leídas en {time.time() - t0:.1f}s")
     return df
 
@@ -128,6 +148,15 @@ def train(
     """
     # 1. Leer datos ----------------------------------------------------------
     df_raw = _leer_datos(endpoint, access_key, secret_key)
+
+    # Filtrar solo registros donde el tracking de 'skipped' esté activo en Spotify
+    # (Spotify no registraba el booleano 'skipped' antes de octubre de 2022 en este historial)
+    if (df_raw[TARGET] == 1).sum() > 0:
+        fecha_primer_salto = df_raw.loc[df_raw[TARGET] == 1, "played_at_utc"].min()
+        filas_antes = len(df_raw)
+        df_raw = df_raw[df_raw["played_at_utc"] >= fecha_primer_salto].copy()
+        print(f"[train] Filtrado temporal de calidad: usando {len(df_raw):,} de {filas_antes:,} filas "
+              f"(desde {fecha_primer_salto}, cuando Spotify empezó a registrar 'skipped')")
 
     # 2. Split temporal (siempre antes de cualquier transformación) ----------
     print(f"\n[train] Split temporal {corte:.0%} train / {1-corte:.0%} test …")
